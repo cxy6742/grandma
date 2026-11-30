@@ -57,7 +57,7 @@ create table push_subscriptions (
 );
 
 insert into members (slot, name) values
-  (1, '第一位'),
-  (2, '第二位'),
-  (3, '第三位'),
-  (4, '第四位');
+  (1, '爸爸'),
+  (2, '妈妈'),
+  (3, '妹妹'),
+  (4, '奶奶');

@@ -19,7 +19,7 @@ type Board = {
   members: Member[];
 };
 
-type Mode = "loading" | "setup" | "locked" | "board" | "report";
+type Mode = "loading" | "board" | "report";
 
 const statusText: Record<string, string> = {
   home: "回家吃饭",
@@ -54,17 +54,14 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   return data;
 }
 
-export function DinnerApp({ entryToken }: { entryToken?: string }) {
+export function DinnerApp() {
   const [mode, setMode] = useState<Mode>("loading");
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [names, setNames] = useState(["", "", "", ""]);
   const [slot, setSlot] = useState(1);
   const [coming, setComing] = useState<Coming>(null);
   const [wish, setWish] = useState("");
-  const [renaming, setRenaming] = useState(false);
-  const [rename, setRename] = useState("");
   const [me, setMe] = useState(1);
   const [hour, setHour] = useState(16);
   const [publicKey, setPublicKey] = useState("");
@@ -87,29 +84,19 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
     let gone = false;
     (async () => {
       try {
-        if (entryToken) await api("/api/enter", { token: entryToken });
-        const session = await api<{ needsSetup: boolean; authed: boolean }>("/api/session");
+        await api("/api/join", {});
         if (gone) return;
-        if (session.needsSetup) {
-          setMode("setup");
-          return;
-        }
-        if (!session.authed) {
-          setMode("locked");
-          return;
-        }
         await loadBoard();
         if (!gone) setMode("board");
       } catch (reason) {
         if (gone) return;
         setError(reason instanceof Error ? reason.message : "没连上，过一会儿再试试");
-        setMode(entryToken ? "locked" : "locked");
       }
     })();
     return () => {
       gone = true;
     };
-  }, [entryToken, loadBoard]);
+  }, [loadBoard]);
 
   useEffect(() => {
     if (mode !== "board") return;
@@ -135,23 +122,8 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
     setSlot(member.slot);
     setComing(member.coming);
     setWish(member.wish);
-    setRename(member.name);
-    setRenaming(false);
     setError("");
     setMode("report");
-  }
-
-  async function onSetup(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const created = await api<{ token: string }>("/api/setup", { names });
-      window.location.assign(`/h/${created.token}`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "没设好");
-      setBusy(false);
-    }
   }
 
   async function onReport(event: React.FormEvent) {
@@ -168,22 +140,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
       setMode("board");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "没记下");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onRename() {
-    setBusy(true);
-    setError("");
-    try {
-      await api("/api/report", { slot, name: rename });
-      const next = await loadBoard();
-      const member = next.members.find((item) => item.slot === slot);
-      if (member) setRename(member.name);
-      setRenaming(false);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "名字没改成");
     } finally {
       setBusy(false);
     }
@@ -233,38 +189,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
 
       {mode === "loading" ? <p className="lede">正在看家里的留言…</p> : null}
 
-      {mode === "setup" ? (
-        <form className="stack" onSubmit={onSetup}>
-          <p className="lede">写下四个人的名字。</p>
-          <div className="names">
-            {names.map((name, index) => (
-              <label key={index}>
-                第 {index + 1} 位
-                <input
-                  type="text"
-                  maxLength={8}
-                  value={name}
-                  placeholder="怎么称呼"
-                  autoComplete="off"
-                  onChange={(event) => {
-                    const next = names.slice();
-                    next[index] = event.target.value;
-                    setNames(next);
-                  }}
-                />
-              </label>
-            ))}
-          </div>
-          <button className="primary" type="submit" disabled={busy || names.some((name) => name.trim() === "")}>
-            {busy ? "正在记下…" : "设好了"}
-          </button>
-        </form>
-      ) : null}
-
-      {mode === "locked" ? (
-        <p className="lede">请打开家里的晚饭页面。</p>
-      ) : null}
-
       {mode === "board" && board ? (
         <>
           <p className="summary" aria-live="polite">{board.summary}</p>
@@ -279,7 +203,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
             ))}
           </section>
           <div className="actions tablet-narrow">
-            {board.summary === "今天还没人说" ? <p className="hint">家里人点下面，告诉奶奶今天回不回家。</p> : null}
             <button className="primary" type="button" onClick={() => openReport(board.members[0])}>
               我来报一下
             </button>
@@ -346,8 +269,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
                   setSlot(member.slot);
                   setComing(member.coming);
                   setWish(member.wish);
-                  setRename(member.name);
-                  setRenaming(false);
                 }}
               >
                 {member.name}
@@ -391,30 +312,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
             <button className="primary" type="submit" disabled={busy}>
               {busy ? "正在记下…" : "说好了"}
             </button>
-            {renaming ? (
-              <label>
-                改个名字
-                <input
-                  type="text"
-                  maxLength={8}
-                  value={rename}
-                  onChange={(event) => setRename(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      void onRename();
-                    }
-                  }}
-                />
-                <button className="ghost" type="button" disabled={busy} onClick={() => void onRename()}>
-                  用这个名字
-                </button>
-              </label>
-            ) : (
-              <button className="text-button" type="button" onClick={() => setRenaming(true)}>
-                改个名字
-              </button>
-            )}
           </div>
         </form>
       ) : null}

@@ -19,5 +19,5 @@ export default async function HouseholdPage({
 }) {
   const { token } = await params;
   if (!/^[a-f0-9]{64}$/.test(token)) notFound();
-  return <DinnerApp entryToken={token} />;
+  return <DinnerApp />;
 }
