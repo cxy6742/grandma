@@ -63,9 +63,7 @@ export function QuickTap({ token }: { token: string }) {
             今天不回
           </button>
         </div>
-      ) : (
-        <p className="lede">奶奶那边已经能看见。</p>
-      )}
+      ) : null}
     </main>
   );
 }

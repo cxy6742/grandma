@@ -195,7 +195,7 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
     localStorage.setItem("dinner-slot", String(me));
     localStorage.setItem("dinner-hour", String(hour));
     if (!("serviceWorker" in navigator) || !("PushManager" in window) || !publicKey) {
-      setError("先把晚饭加到主屏幕，再用那个图标打开，才能收到提醒。");
+      setError("这台手机还不能收提醒。");
       return;
     }
     try {
@@ -217,16 +217,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
     }
   }
 
-  async function onPreview() {
-    setError("");
-    try {
-      const preview = await api<{ token: string }>("/api/preview-tap", { slot: me });
-      window.location.assign(`/quick?a=${preview.token}`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "没打开");
-    }
-  }
-
   const selected = board?.members.find((member) => member.slot === slot);
 
   return (
@@ -245,7 +235,7 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
 
       {mode === "setup" ? (
         <form className="stack" onSubmit={onSetup}>
-          <p className="lede">写下家里四个人的名字。设好以后把这个页面加到手机主屏幕，打开不用输密码。</p>
+          <p className="lede">写下四个人的名字。</p>
           <div className="names">
             {names.map((name, index) => (
               <label key={index}>
@@ -272,7 +262,7 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
       ) : null}
 
       {mode === "locked" ? (
-        <p className="lede">请打开家里的晚饭页面。把它加到主屏幕之后，点图标就能进来，不用输密码。</p>
+        <p className="lede">请打开家里的晚饭页面。</p>
       ) : null}
 
       {mode === "board" && board ? (
@@ -307,8 +297,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
             </button>
           </div>
           <section className="install">
-            <p className="lede">把这个页面加到主屏幕。以后点图标就进来，不用输密码。同一页发给家里另外的人。</p>
-            <p className="hint">安卓通知上可以直接点「回家吃饭」或「今天不回」。苹果手机点开通知，页面上有两个大按钮。</p>
             <label>
               这台手机是
               <select
@@ -337,9 +325,6 @@ export function DinnerApp({ entryToken }: { entryToken?: string }) {
               {hourLabel(hour)}提醒我
             </button>
             {reminded ? <p className="hint">{reminded}</p> : null}
-            <button className="ghost" type="button" onClick={() => void onPreview()}>
-              看看点开通知后的样子
-            </button>
           </section>
         </>
       ) : null}
