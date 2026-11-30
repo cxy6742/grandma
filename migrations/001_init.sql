@@ -1,7 +1,6 @@
 create table household (
   id integer primary key default 1,
-  code_salt text not null,
-  code_hash text not null,
+  link_hash text not null,
   created_at timestamptz not null default now(),
   constraint household_singleton check (id = 1)
 );
@@ -30,6 +29,32 @@ create table sessions (
 );
 
 create index sessions_expires_at_idx on sessions (expires_at);
+
+create table action_tokens (
+  token_hash text primary key,
+  slot integer not null,
+  day date not null,
+  expires_at timestamptz not null
+);
+
+create table vapid_keys (
+  id integer primary key default 1,
+  public_key text not null,
+  private_key text not null,
+  constraint vapid_singleton check (id = 1)
+);
+
+create table push_subscriptions (
+  endpoint_hash text primary key,
+  endpoint text not null,
+  p256dh text not null,
+  auth_secret text not null,
+  slot integer not null,
+  hour integer not null,
+  last_sent_day date,
+  constraint push_slot check (slot between 1 and 4),
+  constraint push_hour check (hour between 0 and 23)
+);
 
 insert into members (slot, name) values
   (1, '第一位'),

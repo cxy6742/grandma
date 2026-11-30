@@ -27,7 +27,7 @@ function asIso(value: Date | string | null): string | null {
 
 export async function GET() {
   try {
-    if (!(await requireSession())) return jsonError(401, "先输入家里的口令");
+    if (!(await requireSession())) return jsonError(401, "请从家里的晚饭页面打开");
     const day = dinnerDay();
     const rows = await sql<MealRow>(
       `select members.slot, members.name, meals.coming, meals.wish, meals.updated_at

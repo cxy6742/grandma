@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     if (!assertOrigin(request)) return jsonError(403, "请从家里的页面打开");
-    if (!(await requireSession())) return jsonError(401, "先输入家里的口令");
+    if (!(await requireSession())) return jsonError(401, "请从家里的晚饭页面打开");
 
     const body = (await request.json().catch(() => null)) as {
       slot?: unknown;

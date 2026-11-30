@@ -19,13 +19,28 @@ type Board = {
   members: Member[];
 };
 
-type Mode = "loading" | "setup" | "login" | "board" | "report";
+type Mode = "loading" | "setup" | "locked" | "board" | "report";
 
 const statusText: Record<string, string> = {
   home: "回家吃饭",
   out: "今天不回",
   unset: "还没说",
 };
+
+const hours = [15, 16, 17, 18, 19];
+
+function hourLabel(hour: number) {
+  return `下午${hour - 12}点`;
+}
+
+function keyBytes(value: string) {
+  const padding = "=".repeat((4 - (value.length % 4)) % 4);
+  const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+  return bytes;
+}
 
 async function api<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
@@ -39,47 +54,21 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   return data;
 }
 
-function Keypad({ value, onChange }: { value: string; onChange: (next: string) => void }) {
-  const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "清空", "0", "删除"];
-  return (
-    <div className="pad">
-      <div className="dots" aria-label={`已输入 ${value.length} 位`}>
-        {[0, 1, 2, 3].map((index) => (
-          <span key={index} className={index < value.length ? "dot on" : "dot"} />
-        ))}
-      </div>
-      <div className="keys">
-        {keys.map((key) => (
-          <button
-            key={key}
-            type="button"
-            className={key.length > 1 ? "key word" : "key"}
-            onClick={() => {
-              if (key === "清空") onChange("");
-              else if (key === "删除") onChange(value.slice(0, -1));
-              else if (value.length < 4) onChange(value + key);
-            }}
-          >
-            {key}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-export function DinnerApp() {
+export function DinnerApp({ entryToken }: { entryToken?: string }) {
   const [mode, setMode] = useState<Mode>("loading");
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [names, setNames] = useState(["", "", "", ""]);
-  const [code, setCode] = useState("");
   const [slot, setSlot] = useState(1);
   const [coming, setComing] = useState<Coming>(null);
   const [wish, setWish] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [rename, setRename] = useState("");
+  const [me, setMe] = useState(1);
+  const [hour, setHour] = useState(16);
+  const [publicKey, setPublicKey] = useState("");
+  const [reminded, setReminded] = useState("");
 
   const loadBoard = useCallback(async () => {
     const next = await api<Board>("/api/board");
@@ -88,33 +77,48 @@ export function DinnerApp() {
   }, []);
 
   useEffect(() => {
+    const savedSlot = Number(localStorage.getItem("dinner-slot"));
+    const savedHour = Number(localStorage.getItem("dinner-hour"));
+    if (savedSlot >= 1 && savedSlot <= 4) setMe(savedSlot);
+    if (savedHour >= 15 && savedHour <= 19) setHour(savedHour);
+  }, []);
+
+  useEffect(() => {
     let gone = false;
-    api<{ needsSetup: boolean; authed: boolean }>("/api/session")
-      .then(async (session) => {
+    (async () => {
+      try {
+        if (entryToken) await api("/api/enter", { token: entryToken });
+        const session = await api<{ needsSetup: boolean; authed: boolean }>("/api/session");
         if (gone) return;
         if (session.needsSetup) {
           setMode("setup");
           return;
         }
         if (!session.authed) {
-          setMode("login");
+          setMode("locked");
           return;
         }
         await loadBoard();
         if (!gone) setMode("board");
-      })
-      .catch((reason: unknown) => {
+      } catch (reason) {
         if (gone) return;
         setError(reason instanceof Error ? reason.message : "没连上，过一会儿再试试");
-        setMode("login");
-      });
+        setMode(entryToken ? "locked" : "locked");
+      }
+    })();
     return () => {
       gone = true;
     };
-  }, [loadBoard]);
+  }, [entryToken, loadBoard]);
 
   useEffect(() => {
     if (mode !== "board") return;
+    api<{ publicKey: string }>("/api/reminders")
+      .then((data) => setPublicKey(data.publicKey))
+      .catch(() => undefined);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }
     const tick = () => {
       if (document.visibilityState === "hidden") return;
       loadBoard().catch(() => undefined);
@@ -142,29 +146,10 @@ export function DinnerApp() {
     setBusy(true);
     setError("");
     try {
-      await api("/api/setup", { code, names });
-      await loadBoard();
-      setMode("board");
+      const created = await api<{ token: string }>("/api/setup", { names });
+      window.location.assign(`/h/${created.token}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "没设好");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onLogin(event: React.FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      await api("/api/login", { code });
-      setCode("");
-      await loadBoard();
-      setMode("board");
-    } catch (reason) {
-      setCode("");
-      setError(reason instanceof Error ? reason.message : "没进去");
-    } finally {
       setBusy(false);
     }
   }
@@ -204,17 +189,41 @@ export function DinnerApp() {
     }
   }
 
-  async function onLogout() {
-    setBusy(true);
+  async function onRemind() {
+    setError("");
+    setReminded("");
+    localStorage.setItem("dinner-slot", String(me));
+    localStorage.setItem("dinner-hour", String(hour));
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !publicKey) {
+      setError("先把晚饭加到主屏幕，再用那个图标打开，才能收到提醒。");
+      return;
+    }
     try {
-      await api("/api/logout", {});
-      setBoard(null);
-      setCode("");
-      setMode("login");
+      const registration = await navigator.serviceWorker.register("/sw.js");
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: keyBytes(publicKey),
+      });
+      const json = subscription.toJSON();
+      await api("/api/reminders", { slot: me, hour, subscription: json });
+      setReminded(`记下了。每天下午${hour - 12}点（北京时间）提醒这台手机。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "没退出");
-    } finally {
-      setBusy(false);
+      const message = reason instanceof Error ? reason.message : "";
+      if (message.includes("denied") || Notification.permission === "denied") {
+        setError("没有允许通知。可以在手机设置里打开。");
+        return;
+      }
+      setError(message || "提醒没设上");
+    }
+  }
+
+  async function onPreview() {
+    setError("");
+    try {
+      const preview = await api<{ token: string }>("/api/preview-tap", { slot: me });
+      window.location.assign(`/quick?a=${preview.token}`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "没打开");
     }
   }
 
@@ -235,47 +244,35 @@ export function DinnerApp() {
       {mode === "loading" ? <p className="lede">正在看家里的留言…</p> : null}
 
       {mode === "setup" ? (
-        <form className="setup-grid" onSubmit={onSetup}>
-          <div className="stack">
-            <p className="lede">先写下家里四个人的名字，再设一个四位口令。口令请记下来，忘记就不能进了。</p>
-            <div className="names">
-              {names.map((name, index) => (
-                <label key={index}>
-                  第 {index + 1} 位
-                  <input
-                    type="text"
-                    maxLength={8}
-                    value={name}
-                    placeholder="怎么称呼"
-                    autoComplete="off"
-                    onChange={(event) => {
-                      const next = names.slice();
-                      next[index] = event.target.value;
-                      setNames(next);
-                    }}
-                  />
-                </label>
-              ))}
-            </div>
+        <form className="stack" onSubmit={onSetup}>
+          <p className="lede">写下家里四个人的名字。设好以后把这个页面加到手机主屏幕，打开不用输密码。</p>
+          <div className="names">
+            {names.map((name, index) => (
+              <label key={index}>
+                第 {index + 1} 位
+                <input
+                  type="text"
+                  maxLength={8}
+                  value={name}
+                  placeholder="怎么称呼"
+                  autoComplete="off"
+                  onChange={(event) => {
+                    const next = names.slice();
+                    next[index] = event.target.value;
+                    setNames(next);
+                  }}
+                />
+              </label>
+            ))}
           </div>
-          <div className="stack">
-            <p className="hint">四位数字。这台手机会记住，下次打开不用再输。</p>
-            <Keypad value={code} onChange={(next) => { setCode(next); setError(""); }} />
-            <button className="primary" type="submit" disabled={busy || code.length !== 4 || names.some((name) => name.trim() === "")}>
-              {busy ? "正在记下…" : "设好了"}
-            </button>
-          </div>
+          <button className="primary" type="submit" disabled={busy || names.some((name) => name.trim() === "")}>
+            {busy ? "正在记下…" : "设好了"}
+          </button>
         </form>
       ) : null}
 
-      {mode === "login" ? (
-        <form className="stack" onSubmit={onLogin}>
-          <p className="lede">输入家里的四位口令。</p>
-          <Keypad value={code} onChange={(next) => { setCode(next); setError(""); }} />
-          <button className="primary" type="submit" disabled={busy || code.length !== 4}>
-            {busy ? "正在进…" : "进入"}
-          </button>
-        </form>
+      {mode === "locked" ? (
+        <p className="lede">请打开家里的晚饭页面。把它加到主屏幕之后，点图标就能进来，不用输密码。</p>
       ) : null}
 
       {mode === "board" && board ? (
@@ -308,10 +305,42 @@ export function DinnerApp() {
             >
               刷新
             </button>
-            <button className="text-button" type="button" onClick={onLogout} disabled={busy}>
-              退出这台设备
-            </button>
           </div>
+          <section className="install">
+            <p className="lede">把这个页面加到主屏幕。以后点图标就进来，不用输密码。同一页发给家里另外的人。</p>
+            <p className="hint">安卓通知上可以直接点「回家吃饭」或「今天不回」。苹果手机点开通知，页面上有两个大按钮。</p>
+            <label>
+              这台手机是
+              <select
+                className="hour"
+                value={me}
+                onChange={(event) => setMe(Number(event.target.value))}
+              >
+                {board.members.map((member) => (
+                  <option key={member.slot} value={member.slot}>{member.name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              每天提醒（北京时间）
+              <select
+                className="hour"
+                value={hour}
+                onChange={(event) => setHour(Number(event.target.value))}
+              >
+                {hours.map((value) => (
+                  <option key={value} value={value}>{hourLabel(value)}</option>
+                ))}
+              </select>
+            </label>
+            <button className="primary" type="button" onClick={() => void onRemind()}>
+              {hourLabel(hour)}提醒我
+            </button>
+            {reminded ? <p className="hint">{reminded}</p> : null}
+            <button className="ghost" type="button" onClick={() => void onPreview()}>
+              看看点开通知后的样子
+            </button>
+          </section>
         </>
       ) : null}
 
